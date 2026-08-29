@@ -42,17 +42,15 @@ function deletePath(target, path) {
 }
 
 export function applyRewrites(message, rewrites = {}) {
-  const nextMessage = message;
-
   for (const [fieldPath, value] of Object.entries(rewrites.set ?? {})) {
-    setPath(nextMessage, fieldPath, value);
+    setPath(message, fieldPath, value);
   }
 
   for (const fieldPath of rewrites.delete ?? []) {
-    deletePath(nextMessage, fieldPath);
+    deletePath(message, fieldPath);
   }
 
-  return nextMessage;
+  return message;
 }
 
 export function rewritePacketBuffer(payload, messageType, rewrites) {

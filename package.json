@@ -12,7 +12,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "http://localhost:26831/jaisor/mesh_mqtt_protobuf_relay"
+    "url": "https://github.com/jaisor/mesh_mqtt_protobuf_relay.git"
   },
   "keywords": [
     "meshtastic",
@@ -23,6 +23,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@bufbuild/protobuf": "^2.14.0",
     "@meshtastic/protobufs": "^2.7.26",
     "js-yaml": "^5.4.1",
     "mqtt": "^5.15.2"
