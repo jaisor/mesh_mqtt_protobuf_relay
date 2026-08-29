@@ -1,0 +1,189 @@
+# mesh-mqtt-protobuf-relay
+#
+# Copy to config.yaml and edit. Every string may reference the environment as
+# ${VAR}, ${VAR:-fallback} or ${VAR:?message shown when unset}, so credentials
+# can stay in the container environment rather than in this file.
+#
+# Check your edits without connecting to anything:
+#     mesh-relay validate
+#     mesh-relay simulate --port POSITION_APP
+
+log:
+  level: info          # error | warn | info | debug | trace
+  format: text         # text | json
+
+# ---------------------------------------------------------------------------
+# Where packets come from
+# ---------------------------------------------------------------------------
+source:
+  broker:
+    url: mqtt://mqtt.meshtastic.org:1883
+    username: ${SOURCE_MQTT_USER:-meshdev}
+    password: ${SOURCE_MQTT_PASS:-large4cats}
+    # client_id: mesh-relay-in       # defaults to a random per-process id
+    # clean: true
+    # keepalive: 60
+    # reconnect_period: 5000
+    # connect_timeout: 30000
+    # protocol_version: 4            # 5 for MQTT v5
+    # tls:                           # used with mqtts:// or wss:// URLs
+    #   ca_file: ./certs/ca.pem
+    #   cert_file: ./certs/client.pem
+    #   key_file: ./certs/client.key
+    #   reject_unauthorized: true
+
+  # MQTT filters to subscribe to. The Meshtastic shape is
+  # <root>/<version>/<type>/<channel>/<gateway>, e.g. msh/US/2/e/LongFast/!a1b2c3d4
+  topics:
+    - msh/US/2/e/+/+
+  qos: 0
+
+  # Channel PSKs used to decrypt incoming payloads, keyed by channel name.
+  # Values are base64 (what the Meshtastic apps show) or 0x-prefixed hex.
+  # "AQ==" is the default key every stock device ships with.
+  # "*" is the fallback for channels with no entry of their own.
+  keys:
+    "*": AQ==
+    # LongFast: AQ==
+    # Private: ${PRIVATE_CHANNEL_KEY}
+
+  # Try every configured key against a packet, not just the one matching its
+  # channel name. Useful when gateways report channel names you do not control.
+  try_all_keys: false
+
+# ---------------------------------------------------------------------------
+# Where rewritten packets go
+# ---------------------------------------------------------------------------
+destination:
+  broker:
+    url: ${DEST_MQTT_URL:-mqtt://localhost:1883}
+    username: ${DEST_MQTT_USER:-}
+    password: ${DEST_MQTT_PASS:-}
+
+  # Topic to publish to, as a template over the rewritten packet. The default
+  # below rebuilds the source topic around the new channel name, so renaming a
+  # channel moves the packet with it. A rule's `topic:` action overrides this.
+  topic: "{{ topic.root }}/{{ topic.version }}/{{ topic.type }}/{{ envelope.channel_id }}/{{ envelope.gateway_id }}"
+  qos: 0
+  retain: false
+
+  # true  -> re-encrypt the payload with the destination key for its channel
+  # false -> publish the decoded Data message in the clear
+  encrypt: true
+
+  # Recompute MeshPacket.channel (the name+PSK hash) after rewriting, so a
+  # renamed channel stays self-consistent for anything that rebroadcasts it.
+  rehash_channel: true
+
+  keys:
+    "*": AQ==
+
+# ---------------------------------------------------------------------------
+# Rewrite rules
+# ---------------------------------------------------------------------------
+# Rules run top to bottom and every match fires, so later rules see earlier
+# edits. Paths address the decoded packet:
+#
+#   topic.root topic.version topic.type topic.channel topic.gateway
+#   envelope.channel_id envelope.gateway_id
+#   packet.from packet.to packet.id packet.channel packet.hop_limit
+#     packet.hop_start packet.rx_time packet.rx_snr packet.rx_rssi packet.via_mqtt
+#   data.portnum data.want_response data.dest data.source data.request_id
+#   payload.*    fields of the port's own message, e.g. payload.latitude_i,
+#                payload.long_name, payload.text for text messages
+#   meta.encrypted meta.decrypted meta.payload_type
+#
+# Both latitude_i and latitudeI spellings work.
+#
+# Matchers: a bare value means equals; otherwise one of
+#   eq ne in nin regex gt gte lt lte contains starts_with ends_with empty exists
+# and the groupings all / any / none / not.
+#
+# Actions, applied in the order written:
+#   set     assign values (templates allowed)
+#   default assign only where the field is missing
+#   remove  delete fields entirely, so they are absent on the wire
+#   round   quantise a number to a step
+#   topic   override the destination topic for this packet
+#   drop    discard the packet and stop
+#   stop    keep the packet but run no further rules
+
+rules:
+  # Rename the Meshtastic channel. The default destination topic follows it.
+  - name: rename channel
+    match:
+      envelope.channel_id: LongFast
+    actions:
+      - set:
+          envelope.channel_id: Relayed
+
+  # Blur positions to roughly a kilometre and drop the extras that make a
+  # position identifying. precision_bits tells clients how coarse it now is.
+  - name: coarsen position
+    match:
+      data.portnum: POSITION_APP
+    actions:
+      - round:
+          payload.latitude_i: 1000000
+          payload.longitude_i: 1000000
+      - remove:
+          - payload.altitude
+          - payload.ground_speed
+          - payload.ground_track
+          - payload.sats_in_view
+      - set:
+          payload.precision_bits: 12
+
+  # Strip location out of node announcements as well.
+  - name: strip nodeinfo location
+    match:
+      data.portnum: MAP_REPORT_APP
+    actions:
+      - remove:
+          - payload.latitude_i
+          - payload.longitude_i
+          - payload.altitude
+
+  # Add a field that was not in the original packet.
+  - name: tag relayed packets
+    match:
+      data.portnum: NODEINFO_APP
+    actions:
+      - set:
+          payload.long_name: "{{ payload.long_name }} (relayed)"
+
+  # Never forward remote administration or private message traffic.
+  - name: drop sensitive ports
+    match:
+      any:
+        - data.portnum: ADMIN_APP
+        - data.portnum: REMOTE_HARDWARE_APP
+        - data.portnum: REMOTE_SHELL_APP
+    actions:
+      - drop: true
+
+  # Drop direct messages, keeping only broadcast traffic.
+  - name: broadcast only
+    match:
+      packet.to: { ne: 4294967295 }
+    actions:
+      - drop: true
+
+  # Anything the relay could not decrypt is forwarded as an opaque blob. Drop
+  # it instead if you only want traffic you can actually inspect.
+  # - name: drop undecryptable
+  #   match:
+  #     meta.encrypted: true
+  #     meta.decrypted: false
+  #   actions:
+  #     - drop: true
+
+  # Allowlist pattern: keep the ports you want, then drop the rest.
+  # - name: keep telemetry and text
+  #   match:
+  #     data.portnum: { in: [TELEMETRY_APP, TEXT_MESSAGE_APP] }
+  #   actions:
+  #     - stop: true
+  # - name: drop everything else
+  #   actions:
+  #     - drop: true

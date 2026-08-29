@@ -1,0 +1,28 @@
+services:
+  relay:
+    build: .
+    image: mesh-mqtt-protobuf-relay:latest
+    container_name: mesh-relay
+    restart: unless-stopped
+
+    # Reap zombies and forward SIGTERM so `docker stop` shuts down cleanly.
+    init: true
+
+    # The whole configuration is this one file. Edit it on the host and
+    # restart the container to pick up changes.
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      # - ./certs:/config/certs:ro     # if broker.tls.*_file is used
+
+    # Credentials referenced from config.yaml as ${SOURCE_MQTT_PASS} etc.
+    environment:
+      - TZ=UTC
+    env_file:
+      - path: .env
+        required: false
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

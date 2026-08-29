@@ -1,0 +1,7 @@
+node_modules/
+npm-debug.log*
+
+# The live config and its secrets; config.example.yaml is the tracked one.
+config.yaml
+.env
+certs/
