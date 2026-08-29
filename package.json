@@ -1,0 +1,30 @@
+{
+  "name": "mesh_mqtt_protobuf_relay",
+  "version": "1.0.0",
+  "description": "Listens for Meshtastic protobuf packets on an MQTT server/topic, rewrites them and posts them to another server/topic",
+  "type": "module",
+  "bin": {
+    "mesh-mqtt-protobuf-relay": "./src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "test": "node --test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "http://localhost:26831/jaisor/mesh_mqtt_protobuf_relay"
+  },
+  "keywords": [
+    "meshtastic",
+    "mqtt",
+    "protobuf",
+    "relay"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@meshtastic/protobufs": "^2.7.26",
+    "js-yaml": "^5.4.1",
+    "mqtt": "^5.15.2"
+  }
+}

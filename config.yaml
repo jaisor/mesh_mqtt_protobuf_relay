@@ -1,0 +1,16 @@
+source:
+  url: mqtt://source-broker:1883
+  topics:
+    - msh/source/#
+
+destination:
+  url: mqtt://destination-broker:1883
+  topics:
+    - msh/destination
+
+messageType: serviceEnvelope
+
+rewrites:
+  channelId: rewritten-channel
+  gatewayId: relay-gateway
+  packet.hopLimit: 3
