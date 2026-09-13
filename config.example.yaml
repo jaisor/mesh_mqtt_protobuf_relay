@@ -107,6 +107,12 @@ destination:
 #   topic   override the destination topic for this packet
 #   drop    discard the packet and stop
 #   stop    keep the packet but run no further rules
+#
+# remove and round are no-ops on a field that is not there, so they are safe to
+# aim at any port. set is not: assigning a field the port's own message does not
+# have fails when the packet is re-encoded, and that packet is dropped. Scope a
+# set to the portnums whose payload really has the field - precision_bits is on
+# Position, position_precision on MapReport, and Telemetry has neither.
 
 rules:
   # Rename the Meshtastic channel. The default destination topic follows it.

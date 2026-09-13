@@ -27,6 +27,15 @@ function toCamel(key) {
   return key.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
 }
 
+/**
+ * One canonical spelling of a path, so `payload.precision_bits` written in
+ * config can be matched against `payload.precisionBits` as it ends up on the
+ * view. Used to trace a field back to the rule that set it.
+ */
+export function normalizePath(path) {
+  return parsePath(path).map(toCamel).join('.');
+}
+
 function toSnake(key) {
   return key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
 }

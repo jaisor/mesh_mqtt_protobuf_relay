@@ -66,10 +66,53 @@ function decodePayload(portnum, bytes) {
   return { value: null, spec };
 }
 
-function encodePayload(payload, spec) {
+const fieldNames = new WeakMap();
+
+/** Both spellings of every field on a schema, cached per schema. */
+function knownFields(schema) {
+  let names = fieldNames.get(schema);
+  if (!names) {
+    names = new Set();
+    for (const field of schema.fields) {
+      names.add(field.name);
+      names.add(field.localName);
+    }
+    fieldNames.set(schema, names);
+  }
+  return names;
+}
+
+/**
+ * protobuf-es rejects an unknown JSON key with a message that names neither the
+ * path nor the rule that put it there. That is the usual way a rewrite goes
+ * wrong — a `set` meant for one portnum's payload landing on another's, where
+ * the field does not exist — so check first and say so properly.
+ *
+ * `context.writes` is the map the pipeline fills in as rules assign fields.
+ */
+function assertFieldsExist(value, schema, prefix, context = {}) {
+  if (value === null || typeof value !== 'object') return value;
+
+  const valid = knownFields(schema);
+  for (const key of Object.keys(value)) {
+    if (valid.has(key)) continue;
+
+    const source = context.writes?.get(`${prefix}.${key}`);
+    const at = context.portnum ? ` (${portNumName(context.portnum)})` : '';
+    const subject = source
+      ? `rule "${source.rule}" set ${source.path}, but ${schema.typeName}${at} has no such field`
+      : `${schema.typeName}${at} has no field "${prefix}.${key}"`;
+    const fields = schema.fields.map((field) => field.name).join(', ');
+    throw new Error(`${subject}. It has: ${fields}`);
+  }
+  return value;
+}
+
+function encodePayload(payload, spec, context) {
   if (spec.kind === 'text') {
     return Buffer.from(String(payload?.text ?? ''), 'utf8');
   }
+  assertFieldsExist(payload, spec.schema, 'payload', context);
   return Buffer.from(toBinary(spec.schema, fromJson(spec.schema, payload ?? {})));
 }
 
@@ -175,7 +218,11 @@ export function encodePacket(view, output = {}) {
   delete packetJson.decoded;
   delete packetJson.encrypted;
 
-  const packet = fromJson(Mesh.MeshPacketSchema, packetJson);
+  const writes = output.writes;
+  const packet = fromJson(
+    Mesh.MeshPacketSchema,
+    assertFieldsExist(packetJson, Mesh.MeshPacketSchema, 'packet', { writes }),
+  );
   const channelId = String(view.envelope?.channelId ?? '');
 
   if (view.data === null) {
@@ -186,9 +233,10 @@ export function encodePacket(view, output = {}) {
     const spec = view.meta?.payloadKind === 'opaque' ? { kind: 'opaque' } : payloadSpec(portnum);
     const payloadBytes = spec.kind === 'opaque'
       ? (view.meta?.opaquePayload ?? Buffer.alloc(0))
-      : encodePayload(view.payload, spec);
+      : encodePayload(view.payload, spec, { writes, portnum });
 
-    const data = fromJson(Mesh.DataSchema, { ...view.data, portnum });
+    const dataJson = { ...view.data, portnum };
+    const data = fromJson(Mesh.DataSchema, assertFieldsExist(dataJson, Mesh.DataSchema, 'data', { writes }));
     data.payload = new Uint8Array(payloadBytes);
 
     const key = output.encrypt && output.keyring ? output.keyring.keyFor(channelId) : null;

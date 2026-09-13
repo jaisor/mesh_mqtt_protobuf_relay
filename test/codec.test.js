@@ -7,6 +7,7 @@ import { channelHash, decodePacket, encodePacket } from '../src/meshtastic/packe
 import { toPortNum } from '../src/meshtastic/portnums.js';
 import { assertPublishable, hexToNodeId, nodeIdToHex, parseTopic, topicMatches } from '../src/meshtastic/topic.js';
 import { buildEnvelope, topicFor } from '../src/meshtastic/sample.js';
+import { Pipeline } from '../src/rules/engine.js';
 
 const keyring = new Keyring({ keys: { '*': 'AQ==' } });
 
@@ -194,5 +195,55 @@ describe('packet codec', () => {
       keyring,
     });
     assert.equal(again.view.packet.channel, channelHash('Relayed', DEFAULT_PSK));
+  });
+});
+
+describe('rewrites that cannot be encoded', () => {
+  /** Runs `rules` over a packet of `port` and returns whatever encoding threw. */
+  function encodeAfter(rules, port, payload = {}) {
+    const message = buildEnvelope({ portnum: toPortNum(port), payload });
+    const { view } = decodePacket({ topic: topicFor(), message, keyring });
+    const result = new Pipeline(rules).run(view);
+    return () => encodePacket(result.view, { encrypt: true, keyring, writes: result.writes });
+  }
+
+  const setting = (path, value = 12) => [{ name: 'blur', actions: [{ set: { [path]: value } }] }];
+
+  test('names the rule, the port and the field a set could not land on', () => {
+    assert.throws(encodeAfter(setting('payload.precision_bits'), 'TELEMETRY_APP', { time: 1 }), {
+      message: /rule "blur" set payload\.precision_bits, but meshtastic\.Telemetry \(TELEMETRY_APP\) has no such field/,
+    });
+  });
+
+  test('lists the fields the message does have', () => {
+    assert.throws(encodeAfter(setting('payload.precision_bits'), 'TELEMETRY_APP', { time: 1 }), {
+      message: /It has: time, device_metrics, .*traffic_management_stats/,
+    });
+  });
+
+  test('catches the same mistake at the packet and data levels', () => {
+    assert.throws(encodeAfter(setting('packet.hop_limt', 3), 'POSITION_APP'), {
+      message: /rule "blur" set packet\.hop_limt, but meshtastic\.MeshPacket has no such field/,
+    });
+    assert.throws(encodeAfter(setting('data.want_respons', true), 'POSITION_APP'), {
+      message: /rule "blur" set data\.want_respons, but meshtastic\.Data has no such field/,
+    });
+  });
+
+  test('falls back to naming the path when no rule is responsible', () => {
+    const { view } = decodePacket({ topic: topicFor(), message: buildEnvelope(), keyring });
+    view.payload.notAField = 1;
+    assert.throws(() => encodePacket(view, { encrypt: true, keyring }), {
+      message: /meshtastic\.Position \(POSITION_APP\) has no field "payload\.notAField"/,
+    });
+  });
+
+  test('accepts either spelling of a field that does exist', () => {
+    const rules = [{ name: 'blur', actions: [{ set: { 'payload.precision_bits': 12, 'payload.groundSpeed': 3 } }] }];
+    assert.doesNotThrow(encodeAfter(rules, 'POSITION_APP'));
+  });
+
+  test('a set that only fills the view, like meta, is not treated as a field', () => {
+    assert.doesNotThrow(encodeAfter(setting('meta.note', 'seen'), 'POSITION_APP'));
   });
 });

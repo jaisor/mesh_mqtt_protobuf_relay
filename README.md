@@ -174,6 +174,36 @@ Values support `{{ path }}` templates with the filters `hex`, `lower`, `upper`, 
 `slug`, `string` and `number`. A string that is nothing but one expression keeps its type,
 so `hop_limit: "{{ packet.hop_start }}"` stays a number.
 
+### `set` has to match the port, `remove` does not
+
+`remove` and `round` are no-ops on a field that is not there, so they can point at any
+port. `set` is different: assigning a field the port's own message does not have fails
+when the packet is re-encoded, and that packet is dropped.
+
+Each portnum has its own payload message, and they do not share field names. Position
+carries `precision_bits`; MapReport calls the same idea `position_precision`; Telemetry has
+neither. So a single rule cannot set precision across all three:
+
+```yaml
+# wrong - Telemetry and MapReport have no precision_bits, and both get dropped
+- name: coarsen
+  match: { data.portnum: { in: [POSITION_APP, TELEMETRY_APP, MAP_REPORT_APP] } }
+  actions:
+    - set: { payload.precision_bits: 12 }
+```
+
+Scope each `set` to the ports that have the field, and let `remove`/`round` span the rest.
+When one does slip through, the error names the rule, the path, the message type and the
+port, and lists what the message does have:
+
+```
+rule "coarsen" set payload.precision_bits, but meshtastic.Telemetry (TELEMETRY_APP)
+has no such field. It has: time, device_metrics, environment_metrics, ...
+```
+
+`mesh-relay simulate --port TELEMETRY_APP` surfaces this before you deploy. At runtime the
+packet is dropped and counted in `failed`, not crashed on.
+
 ### Recipes
 
 Blur positions to roughly a kilometre and drop the identifying extras:
@@ -231,7 +261,7 @@ The relay logs counters (`received`, `unparseable`, `undecryptable`, `dropped`,
 ## Development
 
 ```bash
-npm test          # 72 tests, including an end-to-end run against an in-process broker
+npm test          # 78 tests, including an end-to-end run against an in-process broker
 ```
 
 Layout:

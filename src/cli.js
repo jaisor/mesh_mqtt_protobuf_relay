@@ -133,11 +133,19 @@ logOptions(program.command('simulate'))
       return;
     }
 
-    const payload = encodePacket(result.view, {
-      encrypt: config.destination.encrypt,
-      keyring: config.destination.keyring,
-      rehashChannel: config.destination.rehashChannel,
-    });
+    let payload;
+    try {
+      payload = encodePacket(result.view, {
+        encrypt: config.destination.encrypt,
+        keyring: config.destination.keyring,
+        rehashChannel: config.destination.rehashChannel,
+        writes: result.writes,
+      });
+    } catch (error) {
+      log.error('cannot re-encode packet', { error: error.message });
+      process.exitCode = 1;
+      return;
+    }
     process.stdout.write(`\n--- destination topic\n${outTopic}\n`);
     process.stdout.write(`\n--- destination payload (${payload.length} bytes, base64)\n${payload.toString('base64')}\n`);
   });

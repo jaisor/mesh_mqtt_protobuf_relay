@@ -116,6 +116,7 @@ export class Relay {
         encrypt: this.#config.destination.encrypt,
         keyring: this.#config.destination.keyring,
         rehashChannel: this.#config.destination.rehashChannel,
+        writes: result.writes,
       });
     } catch (error) {
       this.stats.failed += 1;

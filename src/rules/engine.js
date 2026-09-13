@@ -1,5 +1,5 @@
 import { compileMatch } from './match.js';
-import { getPath, hasPath, removePath, setPath } from './paths.js';
+import { getPath, hasPath, normalizePath, removePath, setPath } from './paths.js';
 import { assertValidTemplate, renderDeep } from './template.js';
 
 /**
@@ -30,9 +30,10 @@ const ACTIONS = {
   set(spec, where) {
     assertMapping(spec, where);
     for (const value of Object.values(spec)) assertTemplates(value, where);
-    return (view) => {
+    return (view, ctx) => {
       for (const [path, value] of Object.entries(spec)) {
         setPath(view, path, renderDeep(value, view));
+        ctx.wrote(path);
       }
     };
   },
@@ -41,9 +42,11 @@ const ACTIONS = {
   default(spec, where) {
     assertMapping(spec, where);
     for (const value of Object.values(spec)) assertTemplates(value, where);
-    return (view) => {
+    return (view, ctx) => {
       for (const [path, value] of Object.entries(spec)) {
-        if (!hasPath(view, path)) setPath(view, path, renderDeep(value, view));
+        if (hasPath(view, path)) continue;
+        setPath(view, path, renderDeep(value, view));
+        ctx.wrote(path);
       }
     };
   },
@@ -176,16 +179,29 @@ export class Pipeline {
 
   /**
    * Runs the rules against a view, mutating it in place.
-   * Returns which rules fired, whether the packet was dropped, and any topic
-   * a rule chose for it.
+   *
+   * Returns which rules fired, whether the packet was dropped, any topic a rule
+   * chose for it, and `writes`: every field a rule assigned, keyed by its
+   * canonical path. A `set` aimed at the wrong portnum only shows up later when
+   * the payload is re-encoded, and `writes` is what lets that error name the
+   * rule responsible.
    */
   run(view) {
-    const ctx = { dropped: false, topic: null };
+    const writes = new Map();
+    const ctx = {
+      dropped: false,
+      topic: null,
+      rule: null,
+      wrote(path) {
+        writes.set(normalizePath(path), { rule: ctx.rule, path });
+      },
+    };
     const matched = [];
 
     for (const rule of this.#rules) {
       if (!rule.test(view)) continue;
       matched.push(rule.name);
+      ctx.rule = rule.name;
       let halted = false;
       for (const action of rule.run) {
         if (action(view, ctx) === 'halt') {
@@ -196,6 +212,6 @@ export class Pipeline {
       if (halted) break;
     }
 
-    return { view, matched, dropped: ctx.dropped, topic: ctx.topic };
+    return { view, matched, dropped: ctx.dropped, topic: ctx.topic, writes };
   }
 }
